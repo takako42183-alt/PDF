@@ -1,0 +1,1204 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>譜面工房 ― 楽譜ゴミ取り</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  @font-face {
+    font-family: 'Zen Old Mincho Fallback';
+    src: local('Hiragino Mincho ProN'), local('Yu Mincho'), local('serif');
+  }
+
+  :root{
+    --paper: #f6f3ea;
+    --paper-deep: #efe9d8;
+    --ink: #2b2620;
+    --ink-soft: #5c5446;
+    --staff: #8a7f68;
+    --accent: #a3402f;
+    --accent-soft: #c97a55;
+    --line: #d9cfb8;
+    --good: #4c6b4f;
+  }
+
+  *{ box-sizing: border-box; }
+
+  html, body{
+    margin:0; padding:0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    height: 100vh;
+  }
+
+  body{
+    min-height: 100vh;
+    background-image:
+      repeating-linear-gradient(0deg, rgba(138,127,104,0.05) 0px, rgba(138,127,104,0.05) 1px, transparent 1px, transparent 6px);
+  }
+
+  /* ---------- Header ---------- */
+  header{
+    position: fixed; top:0; left:0; right:0; z-index: 100;
+    background: var(--paper);
+    border-bottom: 2px solid var(--ink);
+    overflow: hidden;
+    transition: height 0.2s ease;
+    height: 38px; /* 折りたたみ時（トグルバーのみ） */
+  }
+  header.open{
+    height: 76px;
+  }
+  .header-toggle{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    height: 38px;
+    cursor: pointer;
+    user-select: none;
+    flex-shrink: 0;
+  }
+  .header-toggle .logo-line{
+    display:flex; align-items:center; gap:8px;
+    font-size: 13px; font-weight:600; letter-spacing:0.06em;
+    color: var(--ink);
+  }
+  .header-toggle .logo-line .mark{
+    font-family: "Times New Roman", serif;
+    font-size: 18px; font-style:italic;
+    color: var(--accent);
+  }
+  .header-toggle .chevron{
+    font-size: 10px; color: var(--ink-soft);
+    transition: transform 0.2s;
+  }
+  header.open .header-toggle .chevron{ transform: rotate(180deg); }
+  .header-body{
+    display:flex; align-items:center; justify-content:space-between;
+    padding: 0 16px 10px; gap:20px; flex-wrap:wrap;
+    height: 38px;
+    overflow: hidden;
+  }
+  .brand{
+    display:flex; align-items: baseline; gap: 10px;
+  }
+  .brand .sub{
+    font-size: 11px; color: var(--ink-soft); letter-spacing: 0.14em;
+  }
+  .file-pill{
+    font-size: 11px; color: var(--ink-soft);
+    border: 1px solid var(--line); padding: 4px 10px;
+    border-radius: 999px; background: white;
+    max-width: 260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+
+  /* ---------- Layout ---------- */
+  .layout{
+    display:grid;
+    grid-template-columns: 300px 1fr;
+    gap: 0;
+    position: fixed;
+    top: 38px; left: 0; right: 0; bottom: 0;
+    overflow: hidden;
+    transition: top 0.2s ease;
+  }
+  body.header-open .layout{
+    top: 76px;
+  }
+  @media (max-width: 880px){
+    .layout{ grid-template-columns: 1fr; }
+  }
+
+  aside{
+    border-right: 1px solid var(--line);
+    padding: 22px 22px 80px;
+    background: var(--paper-deep);
+    height: 100%;
+    overflow-y: auto;
+  }
+  @media (max-width: 880px){
+    aside{ border-right:none; border-bottom: 1px solid var(--line); }
+  }
+
+  .section-label{
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    color: var(--accent);
+    margin: 26px 0 10px;
+    display:flex; align-items:center; gap:8px;
+  }
+  .section-label:first-child{ margin-top:0; }
+  .section-label::before{
+    content:'';
+    width:14px; height:1px; background: var(--accent);
+  }
+
+  /* drop zone */
+  .dropzone{
+    border: 1.5px dashed var(--staff);
+    border-radius: 4px;
+    padding: 22px 14px;
+    text-align: center;
+    cursor: pointer;
+    background: rgba(255,255,255,0.5);
+    transition: border-color .15s, background .15s;
+  }
+  .dropzone:hover, .dropzone.drag{
+    border-color: var(--accent);
+    background: rgba(163,64,47,0.05);
+  }
+  .dropzone .glyph{
+    font-size: 26px;
+    color: var(--staff);
+    display:block;
+    margin-bottom: 6px;
+  }
+  .dropzone .t1{ font-size: 13px; font-weight: 600; }
+  .dropzone .t2{ font-size: 11px; color: var(--ink-soft); margin-top: 4px; }
+  input[type=file]{ display:none; }
+
+  /* controls */
+  .ctrl-row{
+    margin-bottom: 16px;
+  }
+  .ctrl-row label{
+    display:flex; justify-content:space-between;
+    font-size: 12px; color: var(--ink-soft);
+    margin-bottom: 6px;
+  }
+  .ctrl-row label span.val{ color: var(--ink); font-variant-numeric: tabular-nums; }
+  input[type=range]{
+    width: 100%;
+    -webkit-appearance: none;
+    height: 2px;
+    background: var(--staff);
+    outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance: none;
+    width: 13px; height: 13px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--paper-deep);
+    box-shadow: 0 0 0 1px var(--accent);
+    cursor:pointer;
+  }
+  input[type=range]::-moz-range-thumb{
+    width: 11px; height: 11px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--paper-deep);
+    cursor:pointer;
+  }
+
+  .btn{
+    width: 100%;
+    padding: 10px 14px;
+    border: 1px solid var(--ink);
+    background: transparent;
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    border-radius: 2px;
+    transition: background .15s, color .15s;
+    margin-bottom: 8px;
+  }
+  .btn:hover{ background: var(--ink); color: var(--paper); }
+  .btn.primary{
+    background: var(--accent);
+    border-color: var(--accent);
+    color: white;
+  }
+  .btn.primary:hover{ background: #8a3526; border-color:#8a3526; }
+  .btn:disabled{ opacity: 0.35; cursor:not-allowed; }
+  .btn:disabled:hover{ background:transparent; color: var(--ink); }
+  .btn.primary:disabled:hover{ background: var(--accent); color:white; }
+
+  .btn-row{ display:flex; gap: 8px; }
+  .btn-row .btn{ flex:1; }
+
+  /* tool select */
+  .tool-grid{
+    display:grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    margin-bottom: 14px;
+  }
+  .tool-btn{
+    border: 1px solid var(--line);
+    background: white;
+    padding: 10px 6px;
+    text-align:center;
+    cursor:pointer;
+    border-radius: 3px;
+    font-size: 11.5px;
+    color: var(--ink-soft);
+    letter-spacing: 0.03em;
+  }
+  .tool-btn .ic{ display:block; font-size: 16px; margin-bottom: 4px; }
+  .tool-btn.active{
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(163,64,47,0.06);
+    font-weight: 600;
+  }
+
+  .hint{
+    font-size: 11px;
+    color: var(--ink-soft);
+    line-height: 1.6;
+    background: rgba(255,255,255,0.6);
+    border-left: 2px solid var(--staff);
+    padding: 8px 10px;
+    margin-top: 4px;
+  }
+
+  /* ---------- Main / stage ---------- */
+  main{
+    padding: 0;
+    position: relative;
+    overflow: hidden;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .empty-state{
+    height: 60vh;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    color: var(--ink-soft);
+    text-align:center;
+  }
+  .empty-state .staff-deco{
+    width: 220px; height: 60px; margin-bottom: 22px; opacity: 0.55;
+  }
+  .empty-state h2{
+    font-weight: 500; font-size: 17px; margin: 0 0 8px; color: var(--ink);
+  }
+  .empty-state p{ font-size: 13px; max-width: 320px; line-height: 1.7; }
+
+  .page-toolbar{
+    display:flex; align-items:center; justify-content:space-between;
+    flex-wrap:wrap; gap: 10px;
+    padding: 14px 28px 10px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--line);
+    background: var(--paper);
+  }
+  .page-nav{
+    display:flex; align-items:center; gap: 12px;
+    font-size: 13px; color: var(--ink-soft);
+  }
+  .page-nav button{
+    background:none; border:1px solid var(--line);
+    width:28px; height:28px; border-radius:50%;
+    cursor:pointer; font-size: 13px; color: var(--ink);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .page-nav button:hover{ border-color: var(--accent); color: var(--accent); }
+  .page-nav button:disabled{ opacity:0.3; cursor:not-allowed; }
+
+  .zoom-row{ display:flex; align-items:center; gap:8px; font-size:12px; color:var(--ink-soft); }
+  .zoom-row button{
+    background:none; border:1px solid var(--line); border-radius:3px;
+    width:24px;height:24px; cursor:pointer; color:var(--ink);
+  }
+
+  .canvas-wrap{
+    display:flex; justify-content:center;
+    overflow: auto;
+    flex: 1 1 0;
+    padding: 28px 30px 60px;
+    cursor: default;
+    user-select: none;
+  }
+  .page-frame{
+    position:relative;
+    background:white;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08), 0 14px 34px rgba(43,38,32,0.16);
+    border: 1px solid var(--line);
+  }
+  .page-frame canvas{ display:block; }
+  .page-frame canvas.overlay{ position:absolute; top:0; left:0; cursor: crosshair; }
+  .page-frame canvas.overlay.grab-mode{ cursor: grab; }
+  .page-frame canvas.overlay.grabbing-mode{ cursor: grabbing; }
+
+  .thumbs-panel{
+    flex-shrink: 0;
+    background: var(--paper);
+    border-bottom: 1px solid var(--line);
+    overflow: hidden;
+    transition: max-height 0.2s ease;
+    max-height: 120px; /* open */
+  }
+  .thumbs-panel.closed{
+    max-height: 0;
+  }
+  .thumbs-toggle{
+    display:flex; align-items:center; justify-content:space-between;
+    padding: 5px 14px;
+    cursor:pointer; user-select:none;
+    font-size:11px; color: var(--ink-soft); letter-spacing:0.1em;
+    border-bottom: 1px solid var(--line);
+    background: var(--paper);
+    flex-shrink: 0;
+  }
+  .thumbs-toggle .t-chevron{ font-size:9px; transition: transform 0.2s; }
+  .thumbs-panel.closed + .thumbs-toggle-bar .t-chevron,
+  .thumbs-toggle.closed .t-chevron{ transform: rotate(-90deg); }
+  .thumbs{
+    display:flex; gap:10px; overflow-x:auto; padding: 8px 14px 10px;
+  }
+  .thumb{
+    flex: 0 0 auto;
+    width: 64px; height: 86px;
+    border: 2px solid var(--line);
+    background: white;
+    cursor:pointer; position:relative;
+    overflow:hidden;
+  }
+  .thumb canvas{ width:100%; height:100%; object-fit:contain; }
+  .thumb.active{ border-color: var(--accent); }
+  .thumb .num{
+    position:absolute; bottom:2px; right:4px;
+    font-size: 9px; color: var(--ink-soft); background:rgba(255,255,255,0.8);
+    padding: 0 3px;
+  }
+  .thumb .dirty-dot{
+    position:absolute; top:4px; right:4px;
+    width:6px; height:6px; border-radius:50%;
+    background: var(--accent);
+  }
+
+  footer.status-bar{
+    position: sticky; bottom:0;
+    background: var(--ink);
+    color: var(--paper);
+    font-size: 11.5px;
+    padding: 9px 28px;
+    display:flex; justify-content:space-between;
+    letter-spacing: 0.03em;
+  }
+  footer.status-bar span.dim{ opacity:0.6; }
+
+  /* loading */
+  .loading-row{
+    display:flex; align-items:center; gap:10px;
+    font-size:12px; color: var(--ink-soft); padding: 10px 0;
+  }
+  .spinner{
+    width:14px;height:14px;border-radius:50%;
+    border:2px solid var(--line); border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin{ to{ transform: rotate(360deg); } }
+
+  /* print */
+  @page {
+    margin: 0;
+    size: auto;
+  }
+  @media print{
+    header, aside, .page-toolbar, .thumbs, footer.status-bar, .no-print{ display:none !important; }
+    body{ background: white; margin: 0; padding: 0; }
+    .layout{ display:block; }
+    main{ padding:0; margin:0; }
+    .canvas-wrap{ padding:0; overflow:visible; display:block; margin:0; }
+    .page-frame{
+      box-shadow:none; border:none;
+      page-break-after: always;
+      break-after: page;
+      margin: 0;
+      width: 100%;
+    }
+    .page-frame canvas{ width:100% !important; height:auto !important; display:block; }
+  }
+</style>
+</head>
+<body>
+
+<header id="mainHeader">
+  <div class="header-toggle" id="headerToggle">
+    <div class="logo-line">
+      <span class="mark">𝄞</span>
+      <span>譜面工房</span>
+    </div>
+    <span class="chevron">▼</span>
+  </div>
+  <div class="header-body">
+    <div class="brand">
+      <div class="sub">SCORE CLEANER &amp; PRINT STUDIO</div>
+    </div>
+    <div id="filePill" class="file-pill" style="display:none;"></div>
+  </div>
+</header>
+
+<div class="layout">
+
+  <aside>
+    <div class="section-label">楽譜を読み込む</div>
+    <div class="dropzone" id="dropzone">
+      <span class="glyph">♪</span>
+      <div class="t1">PDFをドロップ、またはクリック</div>
+      <div class="t2">スキャンした楽譜PDFに対応</div>
+      <input type="file" id="fileInput" accept="application/pdf">
+    </div>
+    <div id="loadingRow" class="loading-row" style="display:none;">
+      <div class="spinner"></div><span id="loadingText">読み込み中…</span>
+    </div>
+
+    <div id="controlsPanel" style="display:none;">
+
+      <div class="section-label">自動ゴミ取り</div>
+      <div class="ctrl-row">
+        <label>しきい値（薄い汚れを飛ばす）<span class="val" id="thVal">60%</span></label>
+        <input type="range" id="thSlider" min="0" max="100" value="60">
+      </div>
+      <div class="ctrl-row">
+        <label>コントラスト強調<span class="val" id="ctVal">35%</span></label>
+        <input type="range" id="ctSlider" min="0" max="100" value="35">
+      </div>
+      <div class="ctrl-row">
+        <label>斑点ノイズ除去<span class="val" id="spVal">2</span></label>
+        <input type="range" id="spSlider" min="0" max="5" value="2">
+      </div>
+      <div class="btn-row">
+        <button class="btn primary" id="applyAutoBtn">このページに適用</button>
+      </div>
+      <button class="btn" id="applyAllBtn">全ページに一括適用</button>
+      <div class="hint">スキャンのシミ・グレー地・斑点を自動で白く飛ばします。五線や音符の濃い部分には影響しません。</div>
+
+      <div class="section-label">手動修正</div>
+      <div class="tool-grid">
+        <div class="tool-btn active" data-tool="erase">
+          <span class="ic">⌫</span>消しゴム
+        </div>
+        <div class="tool-btn" data-tool="rect">
+          <span class="ic">▭</span>範囲消去
+        </div>
+
+      </div>
+      <div class="ctrl-row">
+        <label>消しゴムの太さ<span class="val" id="brushVal">22px</span></label>
+        <input type="range" id="brushSlider" min="6" max="60" value="22">
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="undoBtn">元に戻す</button>
+        <button class="btn" id="resetBtn">このページを復元</button>
+      </div>
+      <div class="hint">ドラッグして汚れを消せます。範囲消去は四角でまとめて白く塗りつぶします。<br>楽譜の移動はマウスホイール（横移動はShift＋ホイール）で行えます。</div>
+
+      <div class="section-label">出力</div>
+      <button class="btn primary" id="printBtn">🖨 印刷する</button>
+      <button class="btn" id="downloadBtn">PDFとして保存</button>
+    </div>
+  </aside>
+
+  <main>
+    <div id="emptyState" class="empty-state">
+      <svg class="staff-deco" viewBox="0 0 220 60" fill="none">
+        <line x1="0" y1="10" x2="220" y2="10" stroke="#8a7f68" stroke-width="1"/>
+        <line x1="0" y1="20" x2="220" y2="20" stroke="#8a7f68" stroke-width="1"/>
+        <line x1="0" y1="30" x2="220" y2="30" stroke="#8a7f68" stroke-width="1"/>
+        <line x1="0" y1="40" x2="220" y2="40" stroke="#8a7f68" stroke-width="1"/>
+        <line x1="0" y1="50" x2="220" y2="50" stroke="#8a7f68" stroke-width="1"/>
+        <text x="14" y="46" font-size="46" font-family="serif" fill="#a3402f">𝄞</text>
+        <circle cx="120" cy="30" r="3" fill="#2b2620"/>
+        <circle cx="150" cy="20" r="3" fill="#2b2620"/>
+        <circle cx="180" cy="40" r="3" fill="#2b2620"/>
+      </svg>
+      <h2>楽譜のPDFを読み込んでください</h2>
+      <p>コピーやスキャンで入った汚れ・斑点・影を取り除き、きれいな状態で印刷できます。</p>
+    </div>
+
+    <div id="workArea" style="display:none; flex-direction:column; height:100%; overflow:hidden;">
+      <div class="page-toolbar no-print">
+        <div class="page-nav">
+          <button id="prevPage">‹</button>
+          <span id="pageIndicator">1 / 1</span>
+          <button id="nextPage">›</button>
+        </div>
+        <div class="zoom-row">
+          <button id="zoomOut">−</button>
+          <span id="zoomVal">100%</span>
+          <button id="zoomIn">＋</button>
+          <button id="zoomReset" style="font-size:10px; width:auto; padding:0 6px;">100%</button>
+        </div>
+      </div>
+
+      <div class="thumbs-toggle no-print" id="thumbsToggle">
+        <span>ページ一覧</span>
+        <span class="t-chevron">▼</span>
+      </div>
+      <div class="thumbs-panel no-print" id="thumbsPanel">
+        <div class="thumbs" id="thumbs"></div>
+      </div>
+
+      <div class="canvas-wrap" id="canvasWrap">
+        <!-- page frames injected here -->
+      </div>
+    </div>
+  </main>
+</div>
+
+<footer class="status-bar">
+  <span id="statusLeft">楽譜を読み込んでください</span>
+  <span class="dim" id="statusRight">譜面工房 v1.0</span>
+</footer>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'.replace('pdf.min.js','pdf.worker.min.js');
+
+const RENDER_SCALE = 2.0; // internal resolution for crisp cleanup & print
+
+const state = {
+  pdf: null,
+  fileName: '',
+  numPages: 0,
+  currentPage: 1,
+  zoom: 1.0,
+  pages: [], // {original: ImageData, canvas, overlayCanvas, ctx, octx, history: [ImageData...], dirty:false, width, height}
+  tool: 'erase',
+  brush: 22,
+  drawing: false,
+  rectStart: null,
+};
+
+const el = (id) => document.getElementById(id);
+
+// ---------- File loading ----------
+const dropzone = el('dropzone');
+const fileInput = el('fileInput');
+
+dropzone.addEventListener('click', () => fileInput.click());
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('drag');
+  const f = e.dataTransfer.files[0];
+  if (f && f.type === 'application/pdf') loadPdf(f);
+});
+fileInput.addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) loadPdf(f);
+});
+
+async function loadPdf(file) {
+  state.fileName = file.name;
+  el('filePill').style.display = 'inline-block';
+  el('filePill').textContent = file.name;
+  el('loadingRow').style.display = 'flex';
+  el('loadingText').textContent = '読み込み中…';
+  el('emptyState').style.display = 'none';
+
+  const buf = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({ data: buf });
+  const pdf = await loadingTask.promise;
+  state.pdf = pdf;
+  state.numPages = pdf.numPages;
+  state.pages = new Array(pdf.numPages).fill(null);
+  state.currentPage = 1;
+
+  el('controlsPanel').style.display = 'block';
+  el('workArea').style.display = 'flex'; el('workArea').style.flexDirection = 'column';
+
+  buildThumbStrip();
+  await renderPageInto(1);
+  el('loadingRow').style.display = 'none';
+  updateStatus(`${pdf.numPages} ページを読み込みました`);
+  updatePageToolbar();
+}
+
+function buildThumbStrip() {
+  const wrap = el('thumbs');
+  wrap.innerHTML = '';
+  for (let i = 1; i <= state.numPages; i++) {
+    const t = document.createElement('div');
+    t.className = 'thumb' + (i === state.currentPage ? ' active' : '');
+    t.dataset.page = i;
+    const c = document.createElement('canvas');
+    t.appendChild(c);
+    const num = document.createElement('div');
+    num.className = 'num';
+    num.textContent = i;
+    t.appendChild(num);
+    const dot = document.createElement('div');
+    dot.className = 'dirty-dot';
+    dot.style.display = 'none';
+    t.appendChild(dot);
+    t.addEventListener('click', () => switchPage(i));
+    wrap.appendChild(t);
+  }
+}
+
+async function ensurePageRendered(pageNum) {
+  if (state.pages[pageNum - 1]) return state.pages[pageNum - 1];
+  const page = await state.pdf.getPage(pageNum);
+  const viewport = page.getViewport({ scale: RENDER_SCALE });
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  await page.render({ canvasContext: ctx, viewport }).promise;
+
+  const original = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+  const rec = {
+    width: canvas.width,
+    height: canvas.height,
+    original,
+    history: [],
+    dirty: false,
+  };
+  state.pages[pageNum - 1] = rec;
+
+  // draw thumb
+  const thumbCanvas = document.querySelector(`.thumb[data-page="${pageNum}"] canvas`);
+  if (thumbCanvas) {
+    const tctx = thumbCanvas.getContext('2d');
+    thumbCanvas.width = 64; thumbCanvas.height = 86;
+    const scale = Math.min(64 / canvas.width, 86 / canvas.height);
+    const w = canvas.width * scale, h = canvas.height * scale;
+    tctx.fillStyle = 'white';
+    tctx.fillRect(0,0,64,86);
+    tctx.drawImage(canvas, (64-w)/2, (86-h)/2, w, h);
+  }
+
+  return rec;
+}
+
+async function renderPageInto(pageNum) {
+  const rec = await ensurePageRendered(pageNum);
+  const wrap = el('canvasWrap');
+  wrap.innerHTML = '';
+
+  const frame = document.createElement('div');
+  frame.className = 'page-frame';
+
+  const baseCanvas = document.createElement('canvas');
+  baseCanvas.width = rec.width;
+  baseCanvas.height = rec.height;
+  const bctx = baseCanvas.getContext('2d', { willReadFrequently: true });
+  bctx.putImageData(rec.currentImageData || rec.original, 0, 0);
+
+  const overlay = document.createElement('canvas');
+  overlay.className = 'overlay';
+  overlay.width = rec.width;
+  overlay.height = rec.height;
+
+  applyZoomToFrame(baseCanvas, overlay);
+
+  frame.appendChild(baseCanvas);
+  frame.appendChild(overlay);
+  wrap.appendChild(frame);
+
+  rec.canvas = baseCanvas;
+  rec.ctx = bctx;
+  rec.overlay = overlay;
+  rec.octx = overlay.getContext('2d');
+
+  attachDrawingHandlers(rec, overlay);
+  state.currentPage = pageNum;
+  highlightThumb(pageNum);
+  updatePageToolbar();
+}
+
+function applyZoomToFrame(baseCanvas, overlay) {
+  const displayW = Math.round(baseCanvas.width * state.zoom / RENDER_SCALE);
+  const displayH = Math.round(baseCanvas.height * state.zoom / RENDER_SCALE);
+  [baseCanvas, overlay].forEach(c => {
+    c.style.width = displayW + 'px';
+    c.style.height = displayH + 'px';
+  });
+}
+
+function highlightThumb(pageNum) {
+  document.querySelectorAll('.thumb').forEach(t => {
+    t.classList.toggle('active', Number(t.dataset.page) === pageNum);
+  });
+}
+
+function updatePageToolbar() {
+  el('pageIndicator').textContent = `${state.currentPage} / ${state.numPages}`;
+  el('prevPage').disabled = state.currentPage <= 1;
+  el('nextPage').disabled = state.currentPage >= state.numPages;
+  el('zoomVal').textContent = Math.round(state.zoom * 100) + '%';
+}
+
+el('prevPage').addEventListener('click', () => {
+  if (state.currentPage > 1) switchPage(state.currentPage - 1);
+});
+el('nextPage').addEventListener('click', () => {
+  if (state.currentPage < state.numPages) switchPage(state.currentPage + 1);
+});
+el('zoomIn').addEventListener('click', () => { state.zoom = Math.min(6.0, state.zoom + 0.5); rerenderZoom(); });
+el('zoomReset').addEventListener('click', () => { state.zoom = 1.0; rerenderZoom(); });
+el('zoomOut').addEventListener('click', () => { state.zoom = Math.max(0.5, state.zoom - 0.5); rerenderZoom(); });
+
+function rerenderZoom() {
+  const rec = state.pages[state.currentPage - 1];
+  if (rec && rec.canvas) applyZoomToFrame(rec.canvas, rec.overlay);
+  updatePageToolbar();
+}
+
+async function switchPage(n) {
+  await renderPageInto(n);
+}
+
+// ---------- Auto cleanup ----------
+const thSlider = el('thSlider'), ctSlider = el('ctSlider'), spSlider = el('spSlider');
+thSlider.addEventListener('input', () => el('thVal').textContent = thSlider.value + '%');
+ctSlider.addEventListener('input', () => el('ctVal').textContent = ctSlider.value + '%');
+spSlider.addEventListener('input', () => el('spVal').textContent = spSlider.value);
+
+function cleanImageData(srcImageData, opts) {
+  // opts: threshold (0-100), contrast (0-100), speckle (0-5)
+  const { threshold, contrast, speckle } = opts;
+  const w = srcImageData.width, h = srcImageData.height;
+  const src = srcImageData.data;
+  const out = new Uint8ClampedArray(src.length);
+
+  // Step 1: grayscale + threshold-based whitening + contrast curve
+  // threshold slider: higher = more aggressive whitening of light gray (stains)
+  const whiteCut = 255 - (threshold / 100) * 140; // pixels lighter than this go to white
+  const blackFloor = 60 - (contrast/100) * 50;     // pixels darker than this go to pure black
+  const gray = new Uint8ClampedArray(w*h);
+
+  for (let i = 0, p = 0; i < src.length; i += 4, p++) {
+    const r = src[i], g = src[i+1], b = src[i+2];
+    let v = 0.299*r + 0.587*g + 0.114*b;
+
+    if (v >= whiteCut) {
+      v = 255;
+    } else if (v <= blackFloor) {
+      v = 0;
+    } else {
+      // remap midtones with contrast stretch between blackFloor..whiteCut
+      const t = (v - blackFloor) / (whiteCut - blackFloor);
+      const curved = Math.pow(t, 1 + (contrast/100)*1.2);
+      v = curved * 255;
+    }
+    gray[p] = v;
+  }
+
+  // Step 2: speckle removal via simple median-ish despeckle (small isolated dark pixels -> white)
+  const radius = speckle; // 0..5
+  let cleaned = gray;
+  if (radius > 0) {
+    cleaned = new Uint8ClampedArray(gray);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = y*w + x;
+        if (gray[idx] > 200) continue; // only consider dark-ish pixels as potential speckle
+        // count dark neighbors in radius
+        let darkCount = 0, total = 0;
+        for (let dy = -radius; dy <= radius; dy++) {
+          const ny = y+dy;
+          if (ny < 0 || ny >= h) continue;
+          for (let dx = -radius; dx <= radius; dx++) {
+            const nx = x+dx;
+            if (nx < 0 || nx >= w) continue;
+            total++;
+            if (gray[ny*w+nx] < 200) darkCount++;
+          }
+        }
+        // if dark pixel is isolated (few dark neighbors relative to area), whiten it
+        const ratio = darkCount / total;
+        if (ratio < 0.06) {
+          cleaned[idx] = 255;
+        }
+      }
+    }
+  }
+
+  for (let i = 0, p = 0; i < out.length; i += 4, p++) {
+    out[i] = out[i+1] = out[i+2] = cleaned[p];
+    out[i+3] = 255;
+  }
+
+  return new ImageData(out, w, h);
+}
+
+function pushHistory(rec) {
+  const snapshot = rec.ctx.getImageData(0, 0, rec.width, rec.height);
+  rec.history.push(snapshot);
+  if (rec.history.length > 12) rec.history.shift();
+}
+
+function markDirty(pageNum) {
+  const rec = state.pages[pageNum - 1];
+  rec.dirty = true;
+  const dot = document.querySelector(`.thumb[data-page="${pageNum}"] .dirty-dot`);
+  if (dot) dot.style.display = 'block';
+  // refresh thumb image
+  const thumbCanvas = document.querySelector(`.thumb[data-page="${pageNum}"] canvas`);
+  if (thumbCanvas && rec.canvas) {
+    const tctx = thumbCanvas.getContext('2d');
+    const scale = Math.min(64 / rec.width, 86 / rec.height);
+    const w = rec.width * scale, h = rec.height * scale;
+    tctx.fillStyle = 'white';
+    tctx.fillRect(0,0,64,86);
+    tctx.drawImage(rec.canvas, (64-w)/2, (86-h)/2, w, h);
+  }
+}
+
+el('applyAutoBtn').addEventListener('click', () => {
+  const rec = state.pages[state.currentPage - 1];
+  if (!rec) return;
+  pushHistory(rec);
+  const src = rec.ctx.getImageData(0, 0, rec.width, rec.height);
+  const opts = {
+    threshold: Number(thSlider.value),
+    contrast: Number(ctSlider.value),
+    speckle: Number(spSlider.value),
+  };
+  const cleaned = cleanImageData(src, opts);
+  rec.ctx.putImageData(cleaned, 0, 0);
+  rec.currentImageData = cleaned;
+  markDirty(state.currentPage);
+  updateStatus(`${state.currentPage} ページ目にゴミ取りを適用しました`);
+});
+
+el('applyAllBtn').addEventListener('click', async () => {
+  el('loadingRow').style.display = 'flex';
+  const opts = {
+    threshold: Number(thSlider.value),
+    contrast: Number(ctSlider.value),
+    speckle: Number(spSlider.value),
+  };
+  for (let i = 1; i <= state.numPages; i++) {
+    el('loadingText').textContent = `一括適用中… (${i}/${state.numPages})`;
+    const rec = await ensurePageRendered(i);
+    const baseData = rec.currentImageData || rec.original;
+    const cleaned = cleanImageData(baseData, opts);
+    rec.currentImageData = cleaned;
+    rec.dirty = true;
+    if (rec.ctx) {
+      pushHistory(rec);
+      rec.ctx.putImageData(cleaned, 0, 0);
+    }
+    const dot = document.querySelector(`.thumb[data-page="${i}"] .dirty-dot`);
+    if (dot) dot.style.display = 'block';
+    const thumbCanvas = document.querySelector(`.thumb[data-page="${i}"] canvas`);
+    if (thumbCanvas) {
+      const tctx = thumbCanvas.getContext('2d');
+      const tmp = document.createElement('canvas');
+      tmp.width = rec.width; tmp.height = rec.height;
+      tmp.getContext('2d').putImageData(cleaned, 0, 0);
+      const scale = Math.min(64 / rec.width, 86 / rec.height);
+      const w = rec.width * scale, h = rec.height * scale;
+      tctx.fillStyle = 'white';
+      tctx.fillRect(0,0,64,86);
+      tctx.drawImage(tmp, (64-w)/2, (86-h)/2, w, h);
+    }
+    await new Promise(r => setTimeout(r, 0)); // yield to UI
+  }
+  el('loadingRow').style.display = 'none';
+  updateStatus(`全 ${state.numPages} ページにゴミ取りを適用しました`);
+});
+
+// ---------- Manual tools ----------
+document.querySelectorAll('.tool-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.tool = btn.dataset.tool;
+    _updateOverlayCursor();
+  });
+});
+
+const brushSlider = el('brushSlider');
+brushSlider.addEventListener('input', () => {
+  state.brush = Number(brushSlider.value);
+  el('brushVal').textContent = state.brush + 'px';
+});
+
+function attachDrawingHandlers(rec, overlay) {
+  const wrap = el('canvasWrap');
+
+  // overlayをstateに登録（ツール切替でカーソル更新するため）
+  state._overlayRef = overlay;
+  _updateOverlayCursor();
+
+  const getPos = (e) => {
+    const r = overlay.getBoundingClientRect();
+    const scaleX = overlay.width / r.width;
+    const scaleY = overlay.height / r.height;
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return { x: (clientX - r.left) * scaleX, y: (clientY - r.top) * scaleY };
+  };
+
+  const start = (e) => {
+    if (state.tool === 'pan') return; // panはwrapハンドラが処理
+    e.preventDefault();
+    state.drawing = true;
+    const pos = getPos(e);
+    pushHistory(rec);
+    if (state.tool === 'erase') {
+      eraseAt(rec, pos.x, pos.y);
+    } else if (state.tool === 'rect') {
+      state.rectStart = pos;
+    }
+  };
+  const move = (e) => {
+    if (state.tool === 'pan') return;
+    if (!state.drawing) return;
+    e.preventDefault();
+    const pos = getPos(e);
+    if (state.tool === 'erase') {
+      eraseAt(rec, pos.x, pos.y);
+    } else if (state.tool === 'rect') {
+      drawRectPreview(rec, state.rectStart, pos);
+    }
+  };
+  const end = (e) => {
+    if (state.tool === 'pan') return;
+    if (!state.drawing) return;
+    state.drawing = false;
+    if (state.tool === 'rect' && state.rectStart) {
+      const pos = getPos(e.changedTouches ? { clientX: e.changedTouches[0].clientX, clientY: e.changedTouches[0].clientY } : e);
+      commitRect(rec, state.rectStart, pos);
+      state.rectStart = null;
+      clearOverlay(rec);
+    }
+    markDirty(state.currentPage);
+  };
+
+  overlay.addEventListener('mousedown', start);
+  overlay.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', end);
+  overlay.addEventListener('touchstart', start, { passive: false });
+  overlay.addEventListener('touchmove', move, { passive: false });
+  overlay.addEventListener('touchend', end);
+}
+
+// ---------- マウスホイールで楽譜エリアをスクロール / Ctrl+ホイールで拡大縮小 ----------
+(function setupScroll() {
+  document.addEventListener('wheel', (e) => {
+    const wrap = el('canvasWrap');
+    if (!wrap) return;
+    if (!wrap.contains(e.target) && e.target !== wrap) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl+ホイール → 拡大縮小（50%ステップ）
+      const delta = e.deltaY < 0 ? 0.5 : -0.5;
+      state.zoom = Math.min(6.0, Math.max(0.5, state.zoom + delta));
+      rerenderZoom();
+      updateStatus(`ズーム: ${Math.round(state.zoom * 100)}%`);
+    } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      wrap.scrollLeft += e.deltaX || e.deltaY;
+    } else {
+      wrap.scrollTop += e.deltaY;
+    }
+  }, { passive: false });
+})();
+
+// ---------- ページ一覧の開閉 ----------
+document.addEventListener('DOMContentLoaded', () => {});
+// thumbsToggleはPDF読み込み後に表示されるのでevent delegationで対応
+document.addEventListener('click', (e) => {
+  const toggle = e.target.closest('#thumbsToggle');
+  if (!toggle) return;
+  const panel = el('thumbsPanel');
+  const isOpen = panel.classList.toggle('closed');
+  toggle.querySelector('.t-chevron').style.transform = isOpen ? 'rotate(-90deg)' : '';
+});
+
+function _updateOverlayCursor() {
+  const overlay = state._overlayRef;
+  if (!overlay) return;
+  const wrap = el('canvasWrap');
+  if (state.tool === 'pan') {
+    overlay.style.cursor = 'default';
+    overlay.style.pointerEvents = 'none';
+    wrap.style.cursor = 'default';
+  } else {
+    overlay.style.cursor = 'crosshair';
+    overlay.style.pointerEvents = 'auto';
+    wrap.style.cursor = 'default';
+  }
+}
+
+function eraseAt(rec, x, y) {
+  rec.ctx.fillStyle = 'white';
+  rec.ctx.beginPath();
+  rec.ctx.arc(x, y, state.brush, 0, Math.PI*2);
+  rec.ctx.fill();
+  rec.currentImageData = rec.ctx.getImageData(0, 0, rec.width, rec.height);
+}
+
+function clearOverlay(rec) {
+  rec.octx.clearRect(0, 0, rec.width, rec.height);
+}
+
+function drawRectPreview(rec, start, end) {
+  clearOverlay(rec);
+  rec.octx.strokeStyle = '#a3402f';
+  rec.octx.lineWidth = 2;
+  rec.octx.setLineDash([6,4]);
+  const x = Math.min(start.x, end.x), y = Math.min(start.y, end.y);
+  const w = Math.abs(end.x - start.x), h = Math.abs(end.y - start.y);
+  rec.octx.strokeRect(x, y, w, h);
+}
+
+function commitRect(rec, start, end) {
+  const x = Math.min(start.x, end.x), y = Math.min(start.y, end.y);
+  const w = Math.abs(end.x - start.x), h = Math.abs(end.y - start.y);
+  if (w < 2 || h < 2) return;
+  rec.ctx.fillStyle = 'white';
+  rec.ctx.fillRect(x, y, w, h);
+  rec.currentImageData = rec.ctx.getImageData(0, 0, rec.width, rec.height);
+}
+
+el('undoBtn').addEventListener('click', () => {
+  const rec = state.pages[state.currentPage - 1];
+  if (!rec || rec.history.length === 0) {
+    updateStatus('これ以上は戻せません');
+    return;
+  }
+  const prev = rec.history.pop();
+  rec.ctx.putImageData(prev, 0, 0);
+  rec.currentImageData = prev;
+  updateStatus('1つ前の状態に戻しました');
+});
+
+el('resetBtn').addEventListener('click', () => {
+  const rec = state.pages[state.currentPage - 1];
+  if (!rec) return;
+  pushHistory(rec);
+  rec.ctx.putImageData(rec.original, 0, 0);
+  rec.currentImageData = null;
+  rec.dirty = false;
+  const dot = document.querySelector(`.thumb[data-page="${state.currentPage}"] .dirty-dot`);
+  if (dot) dot.style.display = 'none';
+  const thumbCanvas = document.querySelector(`.thumb[data-page="${state.currentPage}"] canvas`);
+  if (thumbCanvas) {
+    const tctx = thumbCanvas.getContext('2d');
+    const scale = Math.min(64 / rec.width, 86 / rec.height);
+    const w = rec.width * scale, h = rec.height * scale;
+    tctx.fillStyle = 'white';
+    tctx.fillRect(0,0,64,86);
+    tctx.drawImage(rec.canvas, (64-w)/2, (86-h)/2, w, h);
+  }
+  updateStatus('元のページに戻しました');
+});
+
+// ---------- Print ----------
+el('printBtn').addEventListener('click', async () => {
+  updateStatus('印刷の準備をしています…');
+  await prepareAllPagesForPrint();
+  setTimeout(() => window.print(), 150);
+});
+
+async function prepareAllPagesForPrint() {
+  const wrap = el('canvasWrap');
+  wrap.innerHTML = '';
+  el('loadingRow').style.display = 'flex';
+
+  for (let i = 1; i <= state.numPages; i++) {
+    el('loadingText').textContent = `印刷準備中… (${i}/${state.numPages})`;
+    // 未レンダリングページも含め全ページ確実にレンダリング
+    const rec = await ensurePageRendered(i);
+
+    const frame = document.createElement('div');
+    frame.className = 'page-frame';
+
+    const c = document.createElement('canvas');
+    c.width = rec.width;
+    c.height = rec.height;
+    c.style.width = '100%';
+    c.style.height = 'auto';
+    const cctx = c.getContext('2d');
+
+    // rec.ctxが存在すればそのcanvasから最新状態を取得、なければcurrentImageData/originalを使う
+    if (rec.ctx) {
+      const latest = rec.ctx.getImageData(0, 0, rec.width, rec.height);
+      cctx.putImageData(latest, 0, 0);
+    } else {
+      cctx.putImageData(rec.currentImageData || rec.original, 0, 0);
+    }
+
+    frame.appendChild(c);
+    wrap.appendChild(frame);
+    await new Promise(r => setTimeout(r, 0));
+  }
+
+  el('loadingRow').style.display = 'none';
+  // 印刷後にインタラクティブビューを復元
+  window.onafterprint = () => { renderPageInto(state.currentPage); };
+}
+
+// ---------- Download as PDF ----------
+el('downloadBtn').addEventListener('click', async () => {
+  updateStatus('PDFを書き出しています…');
+  el('loadingRow').style.display = 'flex';
+  el('loadingText').textContent = 'PDF書き出し中…';
+
+  // Load jsPDF dynamically
+  if (!window.jspdf) {
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  }
+  const { jsPDF } = window.jspdf;
+
+  let doc = null;
+  for (let i = 1; i <= state.numPages; i++) {
+    el('loadingText').textContent = `PDF書き出し中… (${i}/${state.numPages})`;
+    const rec = await ensurePageRendered(i);
+    const tmp = document.createElement('canvas');
+    tmp.width = rec.width; tmp.height = rec.height;
+    tmp.getContext('2d').putImageData(rec.currentImageData || rec.original, 0, 0);
+    const imgData = tmp.toDataURL('image/jpeg', 0.92);
+
+    // mm conversion assuming 96dpi-ish scale; use A4 fit
+    const orientation = rec.width > rec.height ? 'l' : 'p';
+    if (!doc) {
+      doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
+    } else {
+      doc.addPage('a4', orientation);
+    }
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const ratio = Math.min(pageW / rec.width, pageH / rec.height);
+    const w = rec.width * ratio, h = rec.height * ratio;
+    const x = (pageW - w) / 2, y = (pageH - h) / 2;
+    doc.addImage(imgData, 'JPEG', x, y, w, h);
+    await new Promise(r => setTimeout(r, 0));
+  }
+  const cleanName = state.fileName.replace(/\.pdf$/i, '') || 'score';
+  doc.save(`${cleanName}_cleaned.pdf`);
+  el('loadingRow').style.display = 'none';
+  updateStatus('PDFを書き出しました');
+});
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+// ---------- Header toggle ----------
+el('headerToggle').addEventListener('click', () => {
+  const header = el('mainHeader');
+  const isOpen = header.classList.toggle('open');
+  document.body.classList.toggle('header-open', isOpen);
+});
+
+function updateStatus(msg) {
+  el('statusLeft').textContent = msg;
+}
+</script>
+</body>
+</html>
